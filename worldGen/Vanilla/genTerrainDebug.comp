@@ -1,0 +1,123 @@
+#version 450
+#extension GL_EXT_buffer_reference : require
+#define genData_GLSL
+#include "..\genData.h"
+
+layout(local_size_x = computeMaxSize, local_size_y = computeMaxSize, local_size_z = computeMaxSize) in;
+
+//input/output
+layout(buffer_reference, std430) buffer settingsBuffer { GenerationSetting set; };
+layout(buffer_reference, std430) buffer voxelDataBuffer { int data[]; };
+layout(buffer_reference, std430) buffer offsetDataBuffer { int data[]; };
+
+layout( push_constant ) uniform constants {
+    vec4 info;
+    settingsBuffer s;
+    voxelDataBuffer v;
+    offsetDataBuffer o;
+} PConst;
+
+//constant shader specific variable
+/*const vec3 cornerOffsets[8] = vec3[](
+    vec3(0.0, 0.0, 0.0),
+    vec3(1.0, 0.0, 0.0),
+    vec3(0.0, 1.0, 0.0),
+    vec3(1.0, 1.0, 0.0),
+    vec3(0.0, 0.0, 1.0),
+    vec3(1.0, 0.0, 1.0),
+    vec3(0.0, 1.0, 1.0),
+    vec3(1.0, 1.0, 1.0)
+);*/
+
+//*** perlin noise
+// Fade function
+vec3 fade(vec3 t) {
+    return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+}
+// Lerp function
+float lerp(float t, float a, float b) {
+    return a + t * (b - a);
+}
+// Gradient function
+float grad(int hash, float x, float y, float z) {
+    int h = hash & 15;
+    float u = h < 8 ? x : y;
+    float v = h < 4 ? y : h == 12 || h == 14 ? x : z;
+    return ((h & 1) == 0 ? u : -u) + ((h & 2) == 0 ? v : -v);
+}
+float perlinNoise(vec3 pos) {
+    // Find the unit cube that contains the point
+    ivec3 i = ivec3(floor(pos));
+    i &= 255;
+
+    // Find relative x, y, z of point in cube
+    vec3 f = fract(pos);
+
+    // Compute fade curves for each of x, y, z
+    vec3 u = fade(f);
+    vec3 v = fade(1.0 - f);
+
+    // Hash coordinates of the 8 cube corners
+    int A = int(PConst.s.set.permutation_terrain[i.x]) + i.y;
+    int AA = int(PConst.s.set.permutation_terrain[A]) + i.z;
+    int AB = int(PConst.s.set.permutation_terrain[A + 1]) + i.z;
+    int B = int(PConst.s.set.permutation_terrain[i.x + 1]) + i.y;
+    int BA = int(PConst.s.set.permutation_terrain[B]) + i.z;
+    int BB = int(PConst.s.set.permutation_terrain[B + 1]) + i.z;
+
+    // Add blended results from 8 corners of cube
+    float res = lerp(v.z, lerp(v.y, lerp(u.x, grad(AA, f.x, f.y, f.z), grad(BA, f.x - 1.0, f.y, f.z)), lerp(u.x, grad(AB, f.x, f.y - 1.0, f.z), grad(BB, f.x - 1.0, f.y - 1.0, f.z))), lerp(v.y, lerp(u.x, grad(AA + 1, f.x, f.y, f.z - 1.0), grad(BA + 1, f.x - 1.0, f.y, f.z - 1.0)), lerp(u.x, grad(AB + 1, f.x, f.y - 1.0, f.z - 1.0), grad(BB + 1, f.x - 1.0, f.y - 1.0, f.z - 1.0))));
+    return (res + 1.0) / 2.0;
+}
+
+
+//*** encode and decode data
+//volume max at 12 bits, distance max at 10 bits, materialIndex max at 10 bits
+//int encodeVoxelData(int volume, int distance, int materialIndex) {
+//    return (volume & 0xFFF) | ((distance & 0x3FF) << 12) | ((materialIndex & 0x3FF) << 22);
+//}
+//void decodeVoxelData(int encodedData, int &volume, int &distance, int &materialIndex) {
+//    volume = encodedData & 0xFFF; // Extract the volume
+//    distance = (encodedData >> 12) & 0x3FF; // Extract the distance
+//    materialIndex = (encodedData >> 22) & 0x3FF; // Extract the material index
+//}
+
+//*** functions
+int genVoxelat(vec3 pos) {
+    int re_volume = 15; //15 because we limit at 4 bits
+    //int re_distance = 1023;
+    //int re_materialIndex = 1023;
+
+    //generate
+    float distance = length(pos);
+    if(distance > PConst.s.set.coreRadius) {
+        vec3 coord = (pos / distance) * PConst.s.set.planetRadius;
+
+        if(distance >= PConst.s.set.planetRadius + perlinNoise(coord / 16) * 2) re_volume = 0;
+    }
+
+    return re_volume;
+}
+void main() {
+    //variables
+    vec3 mc_position = gl_GlobalInvocationID;
+    uint mc_id = toIndexPos(mc_position);
+
+    //the voxel int will need three information, first the volume, second distanceFromMiddle, third material
+    vec3 worldpos = PConst.info.xyz + mc_position * nodeJump[int(PConst.info.w)];
+
+    int cellVolume = 0, cellIndex = 0;
+    for(int i = 0; i < 8; i++) {
+        int volume = genVoxelat(worldpos + cornerOffsets[i]) & 0x0F;
+        if(volume >= PConst.s.set.volumeThreshold)
+            cellIndex |= 1 << i;
+        cellVolume |= volume << i * 4;
+    }
+        
+    //PConst.v.data[mc_id] = encodeVoxelData(re_volume, re_distance, re_materialIndex);
+    PConst.v.data[mc_id * 2] = cellIndex;
+    PConst.v.data[mc_id * 2 + 1] = cellVolume;
+    //PConst.o.data[mc_id] = offsetTable[cellIndex];
+    PConst.o.data[mc_id] = cellIndex;
+}
+

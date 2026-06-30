@@ -1,0 +1,99 @@
+#version 450
+#extension GL_EXT_buffer_reference : require
+#define genData_GLSL
+#include "..\genData.h"
+
+layout(local_size_x = computeMaxSize, local_size_y = computeMaxSize, local_size_z = computeMaxSize) in;
+
+struct Vertex {
+	vec3 position;
+	float uv_x;
+	vec3 normal;
+	float uv_y;
+	vec4 color;
+}; 
+//input/output
+layout(buffer_reference, std430) buffer vertexBuffer { Vertex vert[]; };
+layout(buffer_reference, std430) buffer voxelDataBuffer { int data[]; };
+layout(buffer_reference, std430) buffer offsetDataBuffer { int data[]; };
+
+layout( push_constant ) uniform constants {
+    vec4 info;
+    vertexBuffer vb;
+    voxelDataBuffer v;
+    offsetDataBuffer o;
+} PConst;
+
+vec3 interp(vec3 edgeVertex1, float valueAtVertex1, vec3 edgeVertex2, float valueAtVertex2)
+{
+    return (edgeVertex1 + (8 - valueAtVertex1) * (edgeVertex2 - edgeVertex1)  / (valueAtVertex2 - valueAtVertex1));
+    //return (edgeVertex1 + edgeVertex2) * 0.5; // Calculate the midpoint
+    //return (edgeVertex1 + .5 * (edgeVertex2 - edgeVertex1)  / .5);
+}
+void main() {
+//variables
+    vec3 mc_position = gl_GlobalInvocationID.xyz;
+    uint mc_id = toIndexPos(mc_position);
+
+    int cellIndex = PConst.v.data[mc_id * 2];
+    int cellVolume = PConst.v.data[mc_id * 2 + 1];
+    int offset = PConst.o.data[mc_id];
+    
+    vec4 color = vec4(1,1,1,1);
+    if(cellIndex > 255) {
+        cellIndex = 15;
+        color = vec4(1,0,0,1);
+    }
+    int edges[16] = triTable[cellIndex];
+
+    vec3 worldpos = PConst.info.xyz + mc_position * nodeJump[int(PConst.info.w)];
+
+//decompress the volume
+    int cubeValues[8];
+    for(int i = 0; i < 8; i++) {
+        cubeValues[i] = (cellVolume >> (i * 4)) & 0x0F; // Extract each 4-bit volume
+    }
+//create the mesh
+    for(int i = 0; edges[i] != -1; i+= 3) {
+        // First edge lies between vertex e00 and vertex e01
+        int e00 = edgeConnections[edges[i]][0];
+        int e01 = edgeConnections[edges[i]][1];
+        // Second edge lies between vertex e10 and vertex e11
+        int e10 = edgeConnections[edges[i + 1]][0];
+        int e11 = edgeConnections[edges[i + 1]][1];
+        // Third edge lies between vertex e20 and vertex e21
+        int e20 = edgeConnections[edges[i + 2]][0];
+        int e21 = edgeConnections[edges[i + 2]][1];
+
+        //coordonate of every vertices
+        vec3 pos1 = interp(cornerOffsets[e00], cubeValues[e00], cornerOffsets[e01], cubeValues[e01]);
+        vec3 pos2 = interp(cornerOffsets[e10], cubeValues[e10], cornerOffsets[e11], cubeValues[e11]);
+        vec3 pos3 = interp(cornerOffsets[e20], cubeValues[e20], cornerOffsets[e21], cubeValues[e21]);
+
+        //cross product or something like that : https://stackoverflow.com/questions/19350792/calculate-normal-of-a-single-triangle-in-3d-space
+        vec3 normal = normalize(cross(pos2 - pos1, pos3 - pos1));
+
+        // We add our triangle here
+        PConst.vb.vert[offset + i] = Vertex(
+            pos1 * nodeJump[int(PConst.info.w)] + worldpos,
+            0,
+            normal,
+            0,
+            color
+        );
+        PConst.vb.vert[offset+i+1] = Vertex(
+            pos2 * nodeJump[int(PConst.info.w)] + worldpos,
+            0,
+            normal,
+            0,
+            color
+        );
+        PConst.vb.vert[offset+i+2] = Vertex(
+            pos3 * nodeJump[int(PConst.info.w)] + worldpos,
+            0,
+            normal,
+            0,
+            color
+        );
+    }
+}

@@ -1,0 +1,13 @@
+to do the build folder:
+    cmake -S . -B build/ -G "Visual Studio 17 2022"
+
+to build the project:
+    cd .\build\
+    msbuild.exe .\test.sln
+    msbuild.exe .\test.sln /p:Configuration=Release
+
+to launch it:
+    cd .\debug\
+    start test.exe
+        or
+    .\test.exe

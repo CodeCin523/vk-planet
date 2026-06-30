@@ -1,0 +1,31 @@
+# Build output
+build/
+
+# Large asset files not referenced by the engine (vkguide tutorial leftovers)
+# GitHub blocks files over 100MB and warns above 50MB
+assets/monkeyHD.glb
+assets/structure.glb
+assets/structure_mat.glb
+assets/house.glb
+assets/house2.glb
+assets/lost_empire.obj
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDEs
+.vs/
+.vscode/
+*.user
+*.suo
+*.sln.docinfo
+CMakeSettings.json
+.idea/
+
+# CMake generated
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
+compile_commands.json

@@ -1,4 +1,4 @@
-#include "PerlinNoise.h"
+#include "perlinNoise.h"
 
 #include <cmath>
 #include <random>

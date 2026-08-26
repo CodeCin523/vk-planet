@@ -30,6 +30,8 @@
 
 //#include <chrono>
 #include <thread>
+#include <iostream>
+
 
 #ifdef NDEBUG
     constexpr bool bUseValidationLayers = false;
@@ -158,11 +160,57 @@ void VulkanEngine::init_vulkan()
 	//std::cout << GPUprop.properties.deviceName << std::endl;
 
 	// use vkbootstrap to get a Graphics queue
-	_graphicsQueue = vkbDevice.get_queue(vkb::QueueType::graphics).value();
-	_graphicsQueueFamily = vkbDevice.get_queue_index(vkb::QueueType::graphics).value();
+	{
+		auto graphicsQueueResult = vkbDevice.get_queue(vkb::QueueType::graphics);
 
-	_computeQueue = vkbDevice.get_queue(vkb::QueueType::compute).value();
-	_computeQueueFamily = vkbDevice.get_queue_index(vkb::QueueType::compute).value();
+		if (!graphicsQueueResult) {
+		    std::cerr << "Failed to get graphics queue: " << graphicsQueueResult.error().message() << '\n';
+		    return;
+		}
+
+		_graphicsQueue = graphicsQueueResult.value();
+
+
+		auto graphicsQueueFamilyResult = vkbDevice.get_queue_index(vkb::QueueType::graphics);
+
+		if (!graphicsQueueFamilyResult) {
+		    std::cerr << "Failed to get graphics queue family: " << graphicsQueueFamilyResult.error().message() << '\n';
+		    return;
+		}
+
+		_graphicsQueueFamily = graphicsQueueFamilyResult.value();
+
+
+		// Try to get a dedicated compute queue.
+		// If one isn't available, fall back to the graphics queue.
+		auto computeQueueResult = vkbDevice.get_queue(vkb::QueueType::compute);
+
+		if (computeQueueResult) {
+		    _computeQueue = computeQueueResult.value();
+		
+		    auto computeQueueFamilyResult = vkbDevice.get_queue_index(vkb::QueueType::compute);
+		
+		    if (computeQueueFamilyResult) {
+		        _computeQueueFamily = computeQueueFamilyResult.value();
+			
+		        std::cout << "Using dedicated compute queue\n";
+		    }
+		    else {
+		        // Couldn't get the compute queue family, so fall back.
+		        _computeQueue = _graphicsQueue;
+		        _computeQueueFamily = _graphicsQueueFamily;
+			
+		        std::cout << "Using graphics queue for compute\n";
+		    }
+		}
+		else {
+		    _computeQueue = _graphicsQueue;
+		    _computeQueueFamily = _graphicsQueueFamily;
+		
+		    std::cout << "No dedicated compute queue, "
+		                 "using graphics queue for compute\n";
+		}
+	}
 
 	// initialize the memory allocator
     VmaAllocatorCreateInfo allocatorInfo = {};
